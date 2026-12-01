@@ -186,15 +186,49 @@
         <input id="dlgSyncToken" type="text" class="secret" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="ghp_...">
       </label>
       <p class="help">トークンはこの端末のブラウザの中に保存されます。同期したい端末ごとに一度だけ登録してください（同じトークンで構いません）。</p>
+      <p class="help">すでに同期している端末があれば、その端末の「☁ 同期」→「他の端末に渡す」で出る QR コードを、
+        下の「QR を読み取る」で読み取るだけで登録できます。</p>
+      <div class="dlg-buttons start"><button type="button" id="dlgSyncScan">QR を読み取る</button></div>
     </div>
     <div class="dlg-buttons">
       <button value="stop" id="dlgSyncStop" formnovalidate>同期を止める</button>
       <button value="history" id="dlgSyncHistory" formnovalidate title="Gist に残っている以前の同期内容を選んで、この端末に読み込む">以前の内容から戻す</button>
       <span class="spacer"></span>
       <button value="cancel" formnovalidate>閉じる</button>
+      <button type="button" id="dlgSyncQr" title="他の端末で読み取ると、同じトークンが登録される QR コードを出す">他の端末に渡す</button>
       <button type="button" id="dlgSyncChange">トークンを変更</button>
       <button value="now" id="dlgSyncNow" class="primary">今すぐ同期</button>
       <button value="ok" id="dlgSyncOk" class="primary">保存して同期</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 他の端末にトークンを渡す QR コード。読み取ると Lyricker が開き、トークンが登録される -->
+<dialog id="dlgQr">
+  <form method="dialog" autocomplete="off">
+    <h2>他の端末に渡す</h2>
+    <div class="qr" id="qrImage"></div>
+    <ol class="help steps">
+      <li>新しい端末のカメラでこの QR コードを読み取り、出てきたリンクを開く</li>
+      <li>Lyricker が開き「他の端末と同期を始めますか？」と出たら OK</li>
+    </ol>
+    <p class="help">ホーム画面に追加した Lyricker で使うときは、その Lyricker の「☁ 同期」→「QR を読み取る」で読み取ってください
+      （iPhone では、カメラから開いた Safari とホーム画面の Lyricker は保存場所が別のため）。</p>
+    <p class="help warn">この QR コードには同期用のトークンが入っています。他の人に見せたり、写真を残したりしないでください。</p>
+    <div class="dlg-buttons">
+      <button value="cancel" class="primary">閉じる</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 他の端末の QR コードをカメラで読み取る -->
+<dialog id="dlgScan">
+  <form method="dialog" autocomplete="off">
+    <h2>QR を読み取る</h2>
+    <video id="scanVideo" class="scan-video" playsinline muted></video>
+    <p class="help" id="scanMsg"></p>
+    <div class="dlg-buttons">
+      <button value="cancel">キャンセル</button>
     </div>
   </form>
 </dialog>

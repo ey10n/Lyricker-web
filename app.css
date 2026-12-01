@@ -479,6 +479,11 @@ dialog input { width: 100%; font-size: 16px; padding: 6px; }
 .help { margin: 4px 0; font-size: 12px; color: var(--muted); }
 .steps { padding-left: 1.4em; line-height: 1.7; }
 .dlg-buttons { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.dlg-buttons.start { justify-content: flex-start; margin-top: 4px; }
+.qr { display: flex; justify-content: center; margin: 4px 0 8px; }
+.qr svg { width: min(16em, 70vw); height: auto; }
+.help.warn { color: #b00000; }
+.scan-video { display: block; width: 100%; max-height: 60vh; background: #000; border-radius: 4px; object-fit: cover; }
 #dlgSync, #dlgConflict { width: min(34em, calc(100vw - 24px)); }
 #dlgHistory { width: min(52em, calc(100vw - 24px)); }
 .history { display: grid; grid-template-columns: minmax(12em, 2fr) 3fr; gap: 8px; }

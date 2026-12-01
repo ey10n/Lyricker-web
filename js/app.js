@@ -24,7 +24,7 @@ import {
 const $ = (id) => document.getElementById(id);
 
 /** 画面に出す版の番号。公開し直すときは sw.js の CACHE と同じ番号に上げる */
-const APP_VERSION = 'v37';
+const APP_VERSION = 'v38';
 /** AI を使うか。無償で使える AI（Gemini の無償枠）は遅すぎて実用にならないため、現在は使用を止めている。
  *  AI 関連の画面は index.html の #aiPanel にまとめてあり、true にすれば元どおり表示される */
 const AI_ENABLED = false;
@@ -1469,7 +1469,20 @@ function showTokenInput(show) {
   $('dlgSyncOk').hidden = !show;
   $('dlgSyncNow').hidden = show;
   $('dlgSyncChange').hidden = show;
+  $('dlgSyncQr').hidden = show;
   if (show) $('dlgSyncToken').focus();
+}
+
+/** トークンを登録して同期を始める（同期の画面・QR コードの両方から使う） */
+async function startSync(token) {
+  persist();
+  setSyncStatus('busy', '同期の準備中…');
+  try {
+    await cloud.setup(token);
+  } catch (e) {
+    setSyncStatus('error', '同期エラー', e.message);
+    alert(e.message);
+  }
 }
 
 function openSyncDialog() {
@@ -1501,18 +1514,156 @@ function openSyncDialog() {
       alert('トークンを貼り付けてください。');
       return;
     }
-    persist();
-    setSyncStatus('busy', '同期の準備中…');
-    try {
-      await cloud.setup(token);
-    } catch (e) {
-      setSyncStatus('error', '同期エラー', e.message);
-      alert(e.message);
-    }
+    startSync(token);
   }, { once: true });
   dlg.returnValue = '';
   dlg.showModal();
   showTokenInput(!cloud.enabled);
+}
+
+// QR コードでトークンを他の端末に渡す ------------------------------------------------
+//
+// QR コードの中身は「この Lyricker の URL + #sync=トークン」。カメラで読み取ってリンクを開くと、
+// 起動時に takeSyncFromUrl がトークンを取り出して同期を始める。# より後ろはサーバーに送られない。
+// ホーム画面に追加した Lyricker（iPhone ではカメラから開く Safari と保存場所が別）のために、
+// アプリの中のカメラでも読み取れるようにしてある（scanQr）。
+
+const SYNC_HASH = '#sync=';
+const scripts = new Map();
+
+/** vendor/ の部品（普通のスクリプト）を必要になったときに読み込む */
+function loadScript(src) {
+  if (!scripts.has(src)) {
+    scripts.set(src, new Promise((resolve, reject) => {
+      const el = document.createElement('script');
+      el.src = src;
+      el.onload = resolve;
+      el.onerror = () => {
+        scripts.delete(src);
+        el.remove();
+        reject(new Error('部品を読み込めませんでした。インターネットにつながっているか確かめてください。'));
+      };
+      document.head.append(el);
+    }));
+  }
+  return scripts.get(src);
+}
+
+/** QR コードで渡す URL */
+function syncUrl(token) {
+  return `${location.origin}${location.pathname}${SYNC_HASH}${encodeURIComponent(token)}`;
+}
+
+/** 読み取った文字から GitHub のトークンを取り出す（URL でも、トークンそのものでも）。無ければ '' */
+function tokenFromText(text) {
+  let t = String(text || '').trim();
+  const i = t.indexOf(SYNC_HASH);
+  if (i >= 0) {
+    try {
+      t = decodeURIComponent(t.slice(i + SYNC_HASH.length));
+    } catch {
+      return '';
+    }
+  }
+  return /^(ghp_|github_pat_|gho_)[A-Za-z0-9_]+$/.test(t) ? t : '';
+}
+
+async function openQrDialog() {
+  const box = $('qrImage');
+  box.textContent = '作成中…';
+  $('dlgQr').showModal();
+  try {
+    await loadScript('vendor/qr/qrcode.js');
+    const qr = window.qrcode(0, 'M');
+    qr.addData(syncUrl(cloud.meta.token));
+    qr.make();
+    box.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 16, scalable: true, alt: '同期用の QR コード' });
+  } catch (e) {
+    box.textContent = e.message;
+  }
+}
+
+/** カメラで QR コードを読み取り、トークンを返す（やめたら ''） */
+async function scanQr() {
+  const dlg = $('dlgScan');
+  const video = $('scanVideo');
+  const msg = $('scanMsg');
+  let stream = null;
+  let found = '';
+  let open = true;
+  msg.textContent = 'カメラを準備しています…';
+  dlg.returnValue = '';
+  const closed = new Promise((r) => dlg.addEventListener('close', r, { once: true }));
+  dlg.showModal();
+  closed.then(() => { open = false; });
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error('この端末（ブラウザ）ではカメラを使えません。');
+    await loadScript('vendor/qr/jsQR.js');
+    if (!open) return '';
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+    if (!open) return '';
+    video.srcObject = stream;
+    await video.play();
+    msg.textContent = '他の端末に出した QR コードを、枠の中に映してください。';
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    await new Promise((resolve) => {
+      const tick = () => {
+        if (!open) return resolve();
+        if (video.readyState >= 2 && video.videoWidth) {
+          // 大きな映像のままだと遅いので、長い辺を 640 に縮めて探す
+          const k = Math.min(1, 640 / Math.max(video.videoWidth, video.videoHeight));
+          canvas.width = Math.round(video.videoWidth * k);
+          canvas.height = Math.round(video.videoHeight * k);
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          const code = window.jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' });
+          if (code) {
+            const token = tokenFromText(code.data);
+            if (token) {
+              found = token;
+              dlg.close();
+              return resolve();
+            }
+            msg.textContent = 'Lyricker の同期用の QR コードではありません。';
+          }
+        }
+        requestAnimationFrame(tick);
+      };
+      tick();
+    });
+  } catch (e) {
+    msg.textContent = e.name === 'NotAllowedError'
+      ? 'カメラの使用が許可されていません。ブラウザ（端末）の設定でカメラを許可してください。'
+      : e.message;
+    await closed;
+  } finally {
+    stream?.getTracks().forEach((t) => t.stop());
+    video.srcObject = null;
+  }
+  return found;
+}
+
+/** 起動時、QR コードから開かれた（URL に #sync= が付いている）ならトークンを登録して同期を始める */
+function takeSyncFromUrl() {
+  if (!location.hash.startsWith(SYNC_HASH)) return;
+  const token = tokenFromText(location.hash);
+  // トークンが URL に残らないよう、すぐに消す（履歴も置き換える）
+  history.replaceState(null, '', location.pathname + location.search);
+  if (!token) {
+    alert('QR コードの内容を読み取れませんでした。もう一度読み取ってください。');
+    return;
+  }
+  if (cloud.enabled && cloud.meta.token === token) {
+    setTimeout(() => alert('この端末は、すでにこのトークンで同期しています。'), 0);
+    return;
+  }
+  setTimeout(() => {
+    const text = cloud.enabled
+      ? '別のトークンで同期しています。QR コードのトークンに切り替えて同期しますか？'
+      : '他の端末と同期を始めますか？\n（この端末に、QR コードを出した端末と同じトークンを登録します）';
+    if (confirm(text)) startSync(token);
+  }, 0);
 }
 
 // 以前の同期内容から戻す ------------------------------------------------------------
@@ -1692,6 +1843,13 @@ function initCloud() {
   });
   $('btnSync').addEventListener('click', openSyncDialog);
   $('dlgSyncChange').addEventListener('click', () => showTokenInput(true));
+  $('dlgSyncQr').addEventListener('click', openQrDialog);
+  $('dlgSyncScan').addEventListener('click', async () => {
+    const token = await scanQr();
+    if (!token) return;
+    $('dlgSyncToken').value = token;
+    $('dlgSync').close('ok');   // 「保存して同期」と同じ
+  });
   document.addEventListener('visibilitychange', () => {
     // 戻ってきたら他の端末の更新を見に行き、離れるときはこの端末の変更を送る
     if (document.visibilityState === 'visible') cloud.pullSoon();
@@ -1699,6 +1857,7 @@ function initCloud() {
   });
   if (cloud.enabled) cloud.syncNow();
   else setSyncStatus('off', '同期: オフ');
+  takeSyncFromUrl();
 }
 
 // 起動 ------------------------------------------------------------------------
