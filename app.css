@@ -89,6 +89,21 @@ select, input:not([type]), input[type=password] {
 .tabs { display: none; gap: 2px; }
 .tools { display: flex; gap: 4px; margin-left: auto; }
 
+/* 曲名の帯 ---------------------------------------------------------------- */
+
+.songbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  padding-left: max(10px, env(safe-area-inset-left));
+  padding-right: max(10px, env(safe-area-inset-right));
+  background: #fff;
+  border-bottom: 1px solid var(--line);
+}
+.songbar label { flex: none; font-size: 12px; color: var(--muted); }
+#inpSongTitle { flex: 1; min-width: 0; max-width: 40em; padding: 2px 6px; }
+
 /* 曲の再生の帯 ------------------------------------------------------------ */
 
 .player {

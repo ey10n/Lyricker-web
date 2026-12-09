@@ -20,7 +20,7 @@ import { initMora, moraCounts, moraState } from './mora.js';
 const $ = (id) => document.getElementById(id);
 
 /** 画面に出す版の番号。公開し直すときは sw.js の CACHE と同じ番号に上げる */
-const APP_VERSION = 'v34';
+const APP_VERSION = 'v35';
 /** AI を使うか。無償で使える AI（Gemini の無償枠）は遅すぎて実用にならないため、現在は使用を止めている。
  *  AI 関連の画面は index.html の #aiPanel にまとめてあり、true にすれば元どおり表示される */
 const AI_ENABLED = false;
@@ -46,6 +46,7 @@ const rightScroll = $('rightScroll');
 const rightRows = $('rightRows');
 const rightText = $('rightText');
 const statusMsg = $('statusMsg');
+const songTitle = $('inpSongTitle');
 
 // 作業中の状態
 const st = {
@@ -391,7 +392,7 @@ function persistSoon() {
 }
 
 function currentState() {
-  return { left: st.left, right: rightText.value, marks: st.marks, lineColors: st.lineColors, seeded: st.seeded };
+  return { title: songTitle.value, left: st.left, right: rightText.value, marks: st.marks, lineColors: st.lineColors, seeded: st.seeded };
 }
 
 /** ブラウザ内に保存し、同期していれば少し後に他の端末へも送る */
@@ -409,6 +410,18 @@ function restore() {
   st.marks = Array.isArray(s.marks) ? s.marks.filter((m) => Number.isInteger(m.line) && Number.isInteger(m.ch)) : [];
   st.lineColors = parseLineColors(s.lineColors);
   st.seeded = !!s.seeded;
+  setSongTitle(s.title);
+}
+
+/** 曲名（入力は任意）を入れ、タブの題名にも出す */
+function setSongTitle(title) {
+  songTitle.value = typeof title === 'string' ? title : '';
+  showSongTitle();
+}
+
+function showSongTitle() {
+  const t = songTitle.value.trim();
+  document.title = t ? `${t} - Lyricker` : 'Lyricker';
 }
 
 // 左のノート（貼り付けで読み込む） --------------------------------------------
@@ -488,14 +501,15 @@ async function pasteFromClipboard() {
 /** 「クリア」: 確認してから左右のノートを両方クリアする。開いている曲も閉じる */
 function clearNotes() {
   const song = player.songName();
-  if (st.left.length === 0 && rightText.value === '' && !song) return;
-  if (!confirm('左右のノートの内容を全てクリアします。' +
+  if (st.left.length === 0 && rightText.value === '' && songTitle.value === '' && !song) return;
+  if (!confirm('曲名と左右のノートの内容を全てクリアします。' +
       (song ? `\n開いている曲「${song}」も閉じます。` : '') + '\nよろしいですか？')) return;
   if (song) player.closeSong();
   st.left = [];
   st.marks = [];
   st.lineColors = [];
   st.seeded = false;
+  setSongTitle('');
   rightText.value = '';
   st.prevLines = [''];
   update();
@@ -1160,6 +1174,7 @@ function applyRemote(data) {
   st.marks = Array.isArray(s.marks) ? s.marks.filter((m) => Number.isInteger(m.line) && Number.isInteger(m.ch)) : [];
   st.lineColors = parseLineColors(s.lineColors);
   st.seeded = !!s.seeded;
+  setSongTitle(s.title);
   st.prevLines = rightText.value.split('\n');
   rightText.setSelectionRange(0, 0);
   if (Array.isArray(data.prompts)) {
@@ -1192,7 +1207,8 @@ function setSyncStatus(kind, text, detail = '') {
 
 function preview(state) {
   const text = state?.right || '';
-  return text === '' ? '（空）' : text;
+  const title = typeof state?.title === 'string' && state.title.trim() ? `曲名: ${state.title.trim()}\n` : '';
+  return title + (text === '' ? '（空）' : text);
 }
 
 /** 競合したとき、どちらを残すかを選んでもらう */
@@ -1281,7 +1297,8 @@ function historySummary(data) {
   const empty = left.length === 0 && right.trim() === '';
   const first = right.split('\n').find((l) => l.trim() !== '') || left.find((l) => l.trim() !== '') || '';
   const lines = right === '' ? 0 : right.split('\n').length;
-  return { empty, text: `${data.device || '不明'}・${empty ? '（空）' : `${lines} 行「${first.trim()}」`}` };
+  const title = typeof s.title === 'string' ? s.title.trim() : '';
+  return { empty, text: `${data.device || '不明'}・${empty ? '（空）' : `${title ? `『${title}』` : ''}${lines} 行「${first.trim()}」`}` };
 }
 
 async function openHistoryDialog() {
@@ -1315,7 +1332,8 @@ async function openHistoryDialog() {
       if (!btn.matches('[aria-selected="true"]')) return;   // 読み込み中に別の版を選んだ
       const s = data.state || {};
       $('hsLeft').textContent = (Array.isArray(s.left) ? s.left : []).join('\n') || '（空）';
-      $('hsRight').textContent = (typeof s.right === 'string' ? s.right : '') || '（空）';
+      $('hsRight').textContent = (typeof s.title === 'string' && s.title.trim() ? `曲名: ${s.title.trim()}\n\n` : '') +
+        ((typeof s.right === 'string' ? s.right : '') || '（空）');
       selected = { item, data };
       restoreBtn.disabled = historySummary(data).empty;
     } catch (e) {
@@ -1505,6 +1523,18 @@ function bind() {
     }
   });
   $('btnApply').addEventListener('click', applyAIResult);
+
+  // 曲名。入力するたびに保存（同期していれば他の端末へも）し、Enter で確定してノートへ戻る
+  songTitle.addEventListener('input', () => {
+    showSongTitle();
+    persistSoon();
+  });
+  songTitle.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault();
+      songTitle.blur();
+    }
+  });
 
   // キー操作
   document.addEventListener('keydown', (e) => {

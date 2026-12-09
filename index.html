@@ -38,6 +38,12 @@
   </div>
 </header>
 
+<!-- 曲名（入力は任意）。歌詞と一緒に保存・同期する。iPhone の自動入力を出さないよう name は付けない -->
+<div class="songbar">
+  <label for="inpSongTitle">曲名</label>
+  <input id="inpSongTitle" type="text" maxlength="200" placeholder="（任意）" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" data-form-type="other">
+</div>
+
 <!-- 曲の再生。曲を開いたときだけ出す（js/player.js） -->
 <div class="player" id="playerBar" hidden>
   <button type="button" id="plBack" title="5 秒戻す（Shift+F2）" aria-label="5 秒戻す">−5秒</button>
