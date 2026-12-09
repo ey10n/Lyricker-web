@@ -1,12 +1,14 @@
 // 曲の再生。Suno などからダウンロードした曲のファイルを開いて、歌詞を見ながら聴く。
 //
 // 曲はこの端末の中で読むだけで、どこにも送らない。読み込み直しても続きから聴けるよう、
-// 最後に開いた 1 曲と再生位置をブラウザの中（IndexedDB）に置いておく。
+// 作業中の曲（歌詞）ごとに、開いた曲のファイルと再生位置をブラウザの中（IndexedDB）に置いておく
+// （キーは歌詞の曲の id。歌詞の曲を切り替えると、曲のファイルも切り替わる）。
 // 置けない（プライベートブラウズなど）ときは、置かずに再生だけする。
 
 const DB_NAME = 'lyricker-player';
 const STORE = 'song';
-const KEY = 'last';
+/** 歌詞が 1 曲だけだった頃に、最後に開いた曲を置いていたキー（最初に開いたとき、今の曲へ移す） */
+const OLD_KEY = 'last';
 /** 戻す・進める秒数 */
 export const SKIP_SEC = 5;
 
@@ -36,9 +38,9 @@ async function dbRun(mode, fn) {
   }
 }
 
-const dbGet = () => dbRun('readonly', (s) => s.get(KEY));
-const dbPut = (value) => dbRun('readwrite', (s) => s.put(value, KEY));
-const dbDelete = () => dbRun('readwrite', (s) => s.delete(KEY));
+const dbGet = (key) => dbRun('readonly', (s) => s.get(key));
+const dbPut = (key, value) => dbRun('readwrite', (s) => s.put(value, key));
+const dbDelete = (key) => dbRun('readwrite', (s) => s.delete(key));
 
 function fmtTime(sec) {
   if (!Number.isFinite(sec) || sec < 0) sec = 0;
@@ -52,7 +54,10 @@ function songTitle(fileName) {
   return (fileName || '曲').replace(/\.[^.]+$/, '');
 }
 
-export function initPlayer({ showMsg, onLayout }) {
+/**
+ * songId は今の歌詞の曲の id。歌詞の曲を切り替えたら setSong(id) を呼ぶ
+ */
+export function initPlayer({ showMsg, onLayout, songId }) {
   const audio = new Audio();
   audio.preload = 'auto';
   // iOS で画面をロックしても止めないための準備:
@@ -70,6 +75,8 @@ export function initPlayer({ showMsg, onLayout }) {
   const fileInput = $('plFile');
   let url = '';
   let title = '';
+  let key = songId;       // 今の歌詞の曲の id（曲のファイルの置き場所のキー）
+  let loadSeq = 0;        // 切り替えを続けて押したとき、古い読み込みを捨てるための番号
   let seeking = false;
   let saveTimer = 0;
 
@@ -109,11 +116,14 @@ export function initPlayer({ showMsg, onLayout }) {
   async function savePosition() {
     clearTimeout(saveTimer);
     if (!url) return;
+    await savePositionOf(key, audio.currentTime);
+  }
+  async function savePositionOf(k, pos) {
     try {
-      const rec = await dbGet();
+      const rec = await dbGet(k);
       if (rec) {
-        rec.pos = audio.currentTime;
-        await dbPut(rec);
+        rec.pos = pos;
+        await dbPut(k, rec);
       }
     } catch {
       // 置けなくても再生は続ける
@@ -146,16 +156,19 @@ export function initPlayer({ showMsg, onLayout }) {
       return;
     }
     audio.pause();
+    loadSeq++;
     load(file, file.name);
     try {
-      await dbPut({ blob: file, name: file.name, pos: 0 });
+      await dbPut(key, { blob: file, name: file.name, pos: 0 });
     } catch {
       // 置けなくても再生はできる（読み込み直すと消える）
     }
     showMsg(`曲を開きました: ${title}`);
   }
 
-  async function closeSong() {
+  /** 曲を外す（置いてあるものはそのまま） */
+  function unload() {
+    clearTimeout(saveTimer);
     audio.pause();
     audio.removeAttribute('src');
     audio.load();
@@ -166,8 +179,57 @@ export function initPlayer({ showMsg, onLayout }) {
       navigator.mediaSession.metadata = null;
       navigator.mediaSession.playbackState = 'none';
     }
-    try { await dbDelete(); } catch { /* 無くてもよい */ }
     setVisible(false);
+  }
+
+  /** 今の歌詞の曲から、曲のファイルを外す */
+  async function closeSong() {
+    loadSeq++;
+    unload();
+    try { await dbDelete(key); } catch { /* 無くてもよい */ }
+  }
+
+  /** 歌詞の曲 id に置いてある曲のファイルを開く（再生はしない）。無ければ曲の帯を隠す */
+  async function restore(id) {
+    const seq = ++loadSeq;
+    try {
+      let rec = await dbGet(id);
+      // 歌詞が 1 曲だけだった頃に開いていた曲は、最初に開いた歌詞の曲へ移す
+      if (!rec) {
+        const old = await dbGet(OLD_KEY);
+        if (old?.blob) {
+          await dbPut(id, old);
+          await dbDelete(OLD_KEY);
+          rec = old;
+        }
+      }
+      if (seq !== loadSeq) return;
+      if (rec?.blob) load(rec.blob, rec.name, rec.pos || 0);
+    } catch {
+      // 置き場所が使えないときは、曲を開き直してもらう
+    }
+  }
+
+  /** 歌詞の曲を切り替えたとき。前の曲の位置を残してから、切り替えた曲のファイルを開く */
+  async function setSong(id) {
+    if (id === key) return;
+    // 前の曲はすぐに外し（帯に残さない）、再生位置はあとから置く
+    const had = !!url;
+    const oldKey = key;
+    const pos = audio.currentTime;
+    unload();
+    key = id;
+    if (had) savePositionOf(oldKey, pos);
+    await restore(id);
+  }
+
+  /** 歌詞の曲を削除したとき、その曲のファイルも消す */
+  async function forgetSong(id) {
+    if (id === key) {
+      await closeSong();
+      return;
+    }
+    try { await dbDelete(id); } catch { /* 無くてもよい */ }
   }
 
   function togglePlay() {
@@ -246,17 +308,10 @@ export function initPlayer({ showMsg, onLayout }) {
   addEventListener('pagehide', savePosition);
 
   // 前回開いていた曲を戻す（再生はしない）
-  (async () => {
-    try {
-      const rec = await dbGet();
-      if (rec?.blob) load(rec.blob, rec.name, rec.pos || 0);
-    } catch {
-      // 置き場所が使えないときは、曲を開き直してもらう
-    }
-  })();
+  restore(key);
 
   /** 開いている曲の名前（開いていなければ空） */
   const songName = () => (url ? title : '');
 
-  return { togglePlay, skip, closeSong, songName };
+  return { togglePlay, skip, closeSong, songName, setSong, forgetSong };
 }

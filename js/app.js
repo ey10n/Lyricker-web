@@ -16,11 +16,15 @@ import { loadPrompts, savePrompts } from './prompts.js';
 import { GistSync } from './cloud.js';
 import { initPlayer, SKIP_SEC } from './player.js';
 import { initMora, moraCounts, moraState } from './mora.js';
+import {
+  LEGACY_ID, agoText, cleanSong, emptySong, isEmptySong, parseLineColors, sameContent, songContent,
+  songLabel, songProgress, songsFromData, sortSongs,
+} from './songs.js';
 
 const $ = (id) => document.getElementById(id);
 
 /** 画面に出す版の番号。公開し直すときは sw.js の CACHE と同じ番号に上げる */
-const APP_VERSION = 'v35';
+const APP_VERSION = 'v36';
 /** AI を使うか。無償で使える AI（Gemini の無償枠）は遅すぎて実用にならないため、現在は使用を止めている。
  *  AI 関連の画面は index.html の #aiPanel にまとめてあり、true にすれば元どおり表示される */
 const AI_ENABLED = false;
@@ -175,12 +179,6 @@ function shiftLineColors(oldLines, newLines) {
     .filter((m) => m.line < newEnd || m.line >= oldEnd)
     .map((m) => (m.line >= oldEnd ? { line: m.line + delta, c: m.c } : m))
     .filter((m) => m.line < newLines.length);
-}
-
-function parseLineColors(v) {
-  return Array.isArray(v)
-    ? v.filter((m) => Number.isInteger(m?.line) && m.line >= 0 && [1, 2, 3].includes(m.c))
-    : [];
 }
 
 /** 右のノートの行番号をクリック: 赤 → 黄 → 緑 → 元に戻す、を繰り返す */
@@ -391,26 +389,156 @@ function persistSoon() {
   persistTimer = setTimeout(persist, 300);
 }
 
-function currentState() {
-  return { title: songTitle.value, left: st.left, right: rightText.value, marks: st.marks, lineColors: st.lineColors, seeded: st.seeded };
+// 作業中の曲（複数）。形は songs.js の曲に、この端末だけで覚えるもの
+// （caret: 右のノートのカーソル位置、scroll: 右のノートのスクロール位置）を足したもの。
+// 画面に出している曲の中身は st と右のノートにあり、保存するときに cur へ書き戻す
+let songs = [];
+let cur = null;
+
+/** 画面の内容を今の曲へ書き戻す。中身が変わっていれば編集した時刻を更新する */
+function syncCurrent() {
+  if (!cur) return;
+  const next = {
+    title: songTitle.value, left: st.left, right: rightText.value,
+    marks: st.marks, lineColors: st.lineColors, seeded: st.seeded,
+  };
+  const before = songContent(cur);
+  Object.assign(cur, next);
+  if (songContent(cur) !== before) cur.updatedAt = Date.now();
 }
 
 /** ブラウザ内に保存し、同期していれば少し後に他の端末へも送る */
 function persist() {
   clearTimeout(persistTimer);
-  store.save('state', currentState());
+  syncCurrent();
+  if (cur) {
+    cur.caret = rightText.selectionStart;
+    cur.scroll = rightScroll.scrollTop;
+  }
+  store.save('songs', { current: cur?.id, list: songs });
+  renderSongBar();
   cloud?.schedule();
 }
 
+/** 保存しておいた曲を読み込む。1 曲だけだった頃の内容（state）は、最初の曲として移す */
 function restore() {
-  const s = store.load('state', null);
-  if (!s) return;
-  st.left = Array.isArray(s.left) ? s.left.map(String) : [];
-  rightText.value = typeof s.right === 'string' ? s.right : '';
-  st.marks = Array.isArray(s.marks) ? s.marks.filter((m) => Number.isInteger(m.line) && Number.isInteger(m.ch)) : [];
-  st.lineColors = parseLineColors(s.lineColors);
-  st.seeded = !!s.seeded;
-  setSongTitle(s.title);
+  const saved = store.load('songs', null);
+  if (saved && Array.isArray(saved.list)) {
+    for (const raw of saved.list) {
+      const s = cleanSong(raw);
+      if (!s || songs.some((x) => x.id === s.id)) continue;
+      songs.push({ ...s, caret: Number(raw.caret) || 0, scroll: Number(raw.scroll) || 0 });
+    }
+  } else {
+    const old = store.load('state', null);
+    if (old) {
+      const s = cleanSong({ ...old, id: LEGACY_ID, created: 0, updatedAt: Date.now() });
+      if (!isEmptySong(s)) songs.push(s);
+    }
+  }
+  if (songs.length === 0) songs.push(emptySong());
+  sortSongs(songs);
+  cur = songs.find((x) => x.id === saved?.current) || songs[0];
+  loadSong(cur);
+}
+
+/** 曲の中身を画面に入れる（表示の更新は呼んだ側で） */
+function loadSong(song) {
+  st.left = song.left.slice();
+  rightText.value = song.right;
+  st.marks = song.marks.map((m) => ({ ...m }));
+  st.lineColors = song.lineColors.map((m) => ({ ...m }));
+  st.seeded = song.seeded;
+  st.prevLines = rightText.value.split('\n');
+  st.leftPin = null;
+  setSongTitle(song.title);
+  const pos = Math.min(song.caret || 0, rightText.value.length);
+  rightText.setSelectionRange(pos, pos);
+}
+
+/** 右のノートのスクロールを、その曲で最後に見ていた位置に戻す */
+function restoreScroll(song) {
+  rightScroll.scrollTop = song.scroll || 0;
+  leftScroll.scrollTop = 0;
+  syncFromRight();
+}
+
+/** 曲を切り替える */
+function switchSong(id, { quiet = false } = {}) {
+  const next = songs.find((x) => x.id === id);
+  if (!next) return;
+  if (next === cur) {
+    renderSongBar();
+    return;
+  }
+  persist();
+  cur = next;
+  loadSong(cur);
+  update();
+  restoreScroll(cur);
+  player?.setSong(cur.id);
+  persist();
+  if (isNarrow()) setTab(mainTab());
+  if (!quiet) showMsg(`「${songLabel(cur).text}」に切り替えました`);
+}
+
+/** 前後の曲へ（Ctrl+Alt+← / →） */
+function stepSong(delta) {
+  if (songs.length < 2) return;
+  const i = songs.indexOf(cur);
+  switchSong(songs[(i + delta + songs.length) % songs.length].id);
+}
+
+/** 「＋」: 新しい曲を足して、その曲にする */
+function addSong() {
+  // 空の新しい曲がすでにあれば、それを使う
+  const blank = songs.find((x) => x !== cur && isEmptySong(x));
+  if (blank) {
+    switchSong(blank.id, { quiet: true });
+  } else if (cur && isEmptySong(syncedCur())) {
+    showMsg('この曲はまだ空です。左のノートに歌詞を貼り付けてください');
+    return;
+  } else {
+    const song = emptySong();
+    songs.push(song);
+    switchSong(song.id, { quiet: true });
+  }
+  showMsg('新しい曲です。左のノートに元の歌詞を貼り付けてください');
+}
+
+function syncedCur() {
+  syncCurrent();
+  return cur;
+}
+
+/** 「曲を削除」: 確認してから今の曲を一覧から消す（曲のファイルも）。最後の 1 曲なら空にする */
+function deleteSong() {
+  const song = syncedCur();
+  const file = player?.songName();
+  if (isEmptySong(song) && !file) {
+    if (songs.length > 1) removeSong(song);
+    return;
+  }
+  const label = songLabel(song).text;
+  if (!confirm(`曲「${label}」を削除します（曲名・左右のノート` + (file ? `・曲のファイル「${file}」` : '') + '）。\n' +
+      (cloud?.enabled ? '同期している他の端末からも消えます。\n' : '') + 'よろしいですか？')) return;
+  removeSong(song);
+  showMsg(`曲「${label}」を削除しました`);
+}
+
+function removeSong(song) {
+  const i = songs.indexOf(song);
+  player?.forgetSong(song.id);
+  songs.splice(i, 1);
+  if (songs.length === 0) songs.push(emptySong());
+  // 消した曲へは書き戻さずに、隣の曲にする
+  cur = songs[Math.min(i, songs.length - 1)];
+  loadSong(cur);
+  update();
+  restoreScroll(cur);
+  player?.setSong(cur.id);
+  persist();
+  if (isNarrow()) setTab(mainTab());
 }
 
 /** 曲名（入力は任意）を入れ、タブの題名にも出す */
@@ -422,6 +550,65 @@ function setSongTitle(title) {
 function showSongTitle() {
   const t = songTitle.value.trim();
   document.title = t ? `${t} - Lyricker` : 'Lyricker';
+}
+
+// 曲の帯（切り替え） ------------------------------------------------------------
+
+/** 曲の説明（一覧と、つまみの吹き出しに出す） */
+function songInfo(song) {
+  const p = songProgress(song);
+  return [agoText(song.updatedAt), p.total ? `緑 ${p.green}/${p.total} 行` : ''].filter(Boolean).join('・');
+}
+
+function progressPct(song) {
+  const p = songProgress(song);
+  return p.total ? Math.round((p.green / p.total) * 100) : 0;
+}
+
+/** 広い画面: 曲を横に並べる。狭い画面: 一覧を開くボタンに曲の数を出す */
+function renderSongBar() {
+  const tabs = $('songTabs');
+  let html = '';
+  for (const song of songs) {
+    const lb = songLabel(song);
+    const active = song === cur;
+    html += `<button type="button" role="tab" class="song-chip${lb.untitled ? ' untitled' : ''}" ` +
+      `aria-selected="${active}" data-id="${esc(song.id)}" style="--p:${progressPct(song)}%" ` +
+      `title="${esc(lb.text)}${songInfo(song) ? `\n${esc(songInfo(song))}` : ''}">${esc(lb.text)}</button>`;
+  }
+  if (tabs.innerHTML !== html) {
+    tabs.innerHTML = html;
+    tabs.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+  const i = songs.indexOf(cur);
+  $('songCount').textContent = `${i + 1}/${songs.length}`;
+  $('btnSongList').title = `曲の一覧（${songs.length} 曲）`;
+}
+
+/** 曲の一覧（狭い画面の ▾）。押した曲に切り替える */
+function openSongList() {
+  syncCurrent();
+  const dlg = $('dlgSongs');
+  const list = $('songList');
+  list.innerHTML = '';
+  for (const song of songs) {
+    const lb = songLabel(song);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.setAttribute('role', 'option');
+    btn.setAttribute('aria-selected', String(song === cur));
+    btn.className = lb.untitled ? 'untitled' : '';
+    btn.style.setProperty('--p', `${progressPct(song)}%`);
+    btn.innerHTML = `<span class="name">${esc(lb.text)}</span><span class="sub">${esc(songInfo(song))}</span>`;
+    btn.addEventListener('click', () => {
+      dlg.close();
+      switchSong(song.id);
+    });
+    list.appendChild(btn);
+  }
+  dlg.returnValue = '';
+  dlg.showModal();
+  list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
 }
 
 // 左のノート（貼り付けで読み込む） --------------------------------------------
@@ -496,25 +683,6 @@ async function pasteFromClipboard() {
       '左のノートの枠を長押し（PC は右クリック）して「貼り付け」を選ぶか、Ctrl+V で貼り付けてください。');
     leftPaste.focus();
   }
-}
-
-/** 「クリア」: 確認してから左右のノートを両方クリアする。開いている曲も閉じる */
-function clearNotes() {
-  const song = player.songName();
-  if (st.left.length === 0 && rightText.value === '' && songTitle.value === '' && !song) return;
-  if (!confirm('曲名と左右のノートの内容を全てクリアします。' +
-      (song ? `\n開いている曲「${song}」も閉じます。` : '') + '\nよろしいですか？')) return;
-  if (song) player.closeSong();
-  st.left = [];
-  st.marks = [];
-  st.lineColors = [];
-  st.seeded = false;
-  setSongTitle('');
-  rightText.value = '';
-  st.prevLines = [''];
-  update();
-  persist();
-  if (isNarrow()) setTab('left');
 }
 
 // 戻す・コピー ------------------------------------------------------------------
@@ -1166,26 +1334,77 @@ function applyAIResult() {
 
 let cloud = null;
 
-/** 他の端末から届いた内容を画面に入れる（この端末の内容は置き換わる） */
-function applyRemote(data) {
-  const s = data.state || {};
-  st.left = Array.isArray(s.left) ? s.left.map(String) : [];
-  rightText.value = typeof s.right === 'string' ? s.right : '';
-  st.marks = Array.isArray(s.marks) ? s.marks.filter((m) => Number.isInteger(m.line) && Number.isInteger(m.ch)) : [];
-  st.lineColors = parseLineColors(s.lineColors);
-  st.seeded = !!s.seeded;
-  setSongTitle(s.title);
-  st.prevLines = rightText.value.split('\n');
-  rightText.setSelectionRange(0, 0);
+/**
+ * 同期で合わせた内容（全曲）をこの端末に入れる。start は合わせ始めたときのこの端末の曲で、
+ * そのあと（通信を待っている間）に編集した曲は、編集した内容のまま残す
+ */
+function applyRemote(data, start = []) {
+  syncCurrent();
+  const startOf = new Map(start.map((x) => [x.id, x]));
+  const localOf = new Map(songs.map((x) => [x.id, x]));
+  const incoming = new Set();
+  const next = [];
+  let changed = false;
+  let curChanged = false;
+  for (const raw of data.songs || []) {
+    const r = cleanSong(raw);
+    if (!r || incoming.has(r.id)) continue;
+    incoming.add(r.id);
+    const l = localOf.get(r.id);
+    const s0 = startOf.get(r.id);
+    if (l && s0 && !sameContent(l, s0)) {
+      next.push(l);   // 通信中に編集した
+      continue;
+    }
+    if (l && sameContent(l, r)) {
+      l.updatedAt = r.updatedAt;
+      l.created = r.created;
+      next.push(l);
+      continue;
+    }
+    changed = true;
+    if (l === cur) curChanged = true;
+    next.push({ ...r, caret: l?.caret || 0, scroll: l?.scroll || 0 });
+  }
+  for (const l of songs) {
+    if (incoming.has(l.id)) continue;
+    // 通信中に足した曲は残す。それ以外は他の端末で削除された曲
+    if (!startOf.has(l.id)) {
+      next.push(l);
+    } else {
+      changed = true;
+      player?.forgetSong(l.id);
+    }
+  }
+  if (next.length === 0) next.push(emptySong());
+  songs = sortSongs(next);
+  const keep = songs.find((x) => x.id === cur?.id);
+  if (!keep || curChanged) {
+    const caret = rightText.selectionStart;
+    const scroll = rightScroll.scrollTop;
+    cur = keep || songs[0];
+    loadSong(cur);
+    if (keep) {
+      // 同じ曲の中身が変わっただけなら、カーソルとスクロールはそのまま
+      const pos = Math.min(caret, rightText.value.length);
+      rightText.setSelectionRange(pos, pos);
+    }
+    update();
+    if (keep) rightScroll.scrollTop = scroll;
+    else restoreScroll(cur);
+    if (!keep) player?.setSong(cur.id);
+  } else {
+    cur = keep;
+  }
   if (Array.isArray(data.prompts)) {
     prompts = data.prompts.filter((p) => p && typeof p.name === 'string' && typeof p.text === 'string');
     savePrompts(prompts);
     refreshPrompts(settings.prompt);
     selectPrompt();
   }
-  update();
-  store.save('state', currentState());
-  showMsg(`他の端末（${data.device || '不明'}）の内容を読み込みました`);
+  store.save('songs', { current: cur.id, list: songs });
+  renderSongBar();
+  if (changed) showMsg(`他の端末（${data.device || '不明'}）の内容を読み込みました`);
 }
 
 let lastSyncError = '';
@@ -1205,19 +1424,19 @@ function setSyncStatus(kind, text, detail = '') {
   }
 }
 
-function preview(state) {
-  const text = state?.right || '';
-  const title = typeof state?.title === 'string' && state.title.trim() ? `曲名: ${state.title.trim()}\n` : '';
-  return title + (text === '' ? '（空）' : text);
+function preview(song) {
+  const title = song.title.trim() ? `曲名: ${song.title.trim()}\n` : '';
+  return title + (song.right === '' ? '（空）' : song.right);
 }
 
-/** 競合したとき、どちらを残すかを選んでもらう */
-function resolveConflict(remote, local) {
+/** 同じ曲を両方の端末で違うように変えていたとき、その曲をどちらにするか選んでもらう */
+function resolveConflict(c, remote) {
   const dlg = $('dlgConflict');
-  $('cfRemote').textContent = preview(remote.state);
-  $('cfLocal').textContent = preview(local.state);
-  const when = remote.updatedAt ? new Date(remote.updatedAt).toLocaleString('ja-JP') : '';
-  $('cfRemoteInfo').textContent = `（${remote.device || '不明'}・${when}）`;
+  $('cfSong').textContent = `曲「${songLabel(c.local).text}」`;
+  $('cfRemote').textContent = preview(c.remote);
+  $('cfLocal').textContent = preview(c.local);
+  const when = c.remote.updatedAt ? new Date(c.remote.updatedAt).toLocaleString('ja-JP') : '';
+  $('cfRemoteInfo').textContent = `（${remote.device || '不明'}${when ? `・${when}` : ''}）`;
   return new Promise((resolve) => {
     dlg.addEventListener('close', () => {
       const v = dlg.returnValue;
@@ -1291,14 +1510,37 @@ function formatWhen(iso) {
 
 /** 版の中身の要約（一覧に出す）。歌詞が空なら empty */
 function historySummary(data) {
-  const s = data.state || {};
-  const left = Array.isArray(s.left) ? s.left : [];
-  const right = typeof s.right === 'string' ? s.right : '';
-  const empty = left.length === 0 && right.trim() === '';
-  const first = right.split('\n').find((l) => l.trim() !== '') || left.find((l) => l.trim() !== '') || '';
-  const lines = right === '' ? 0 : right.split('\n').length;
-  const title = typeof s.title === 'string' ? s.title.trim() : '';
-  return { empty, text: `${data.device || '不明'}・${empty ? '（空）' : `${title ? `『${title}』` : ''}${lines} 行「${first.trim()}」`}` };
+  const list = songsFromData(data);
+  const empty = list.every(isEmptySong);
+  const names = list.filter((x) => !isEmptySong(x)).map((x) => `「${songLabel(x).text}」`);
+  return { empty, text: `${data.device || '不明'}・${empty ? '（空）' : `${names.length} 曲 ${names.join('')}`}` };
+}
+
+/** 以前の版の曲を、この端末の同じ曲に戻す（この端末で削除していれば、足し直す） */
+function restoreSongFrom(song) {
+  syncCurrent();
+  const now = Date.now();
+  let target = songs.find((x) => x.id === song.id);
+  if (!target) {
+    target = { ...song, caret: 0, scroll: 0 };
+    songs.push(target);
+    sortSongs(songs);
+  } else {
+    Object.assign(target, {
+      title: song.title, left: song.left.slice(), right: song.right,
+      marks: song.marks.map((m) => ({ ...m })), lineColors: song.lineColors.map((m) => ({ ...m })),
+      seeded: song.seeded, caret: 0, scroll: 0,
+    });
+  }
+  target.updatedAt = now;
+  if (target === cur) {
+    loadSong(cur);
+    update();
+    restoreScroll(cur);
+    persist();
+  } else {
+    switchSong(target.id, { quiet: true });
+  }
 }
 
 async function openHistoryDialog() {
@@ -1306,10 +1548,13 @@ async function openHistoryDialog() {
   const list = $('hsList');
   const msg = $('hsMsg');
   const restoreBtn = $('hsRestore');
+  const pick = $('hsSong');
   const loaded = new Map();   // 版 → 中身（読み込み中は Promise）
-  let selected = null;
+  let selected = null;        // { item, songs }
   let open = true;
   list.innerHTML = '';
+  pick.innerHTML = '';
+  pick.disabled = true;
   $('hsLeft').textContent = '';
   $('hsRight').textContent = '';
   restoreBtn.disabled = true;
@@ -1321,21 +1566,37 @@ async function openHistoryDialog() {
     if (!loaded.has(version)) loaded.set(version, cloud.readVersion(version));
     return loaded.get(version);
   };
+  const showSong = () => {
+    const song = selected?.songs[pick.selectedIndex];
+    if (!song) return;
+    $('hsLeft').textContent = song.left.join('\n') || '（空）';
+    $('hsRight').textContent = (song.title.trim() ? `曲名: ${song.title.trim()}\n\n` : '') + (song.right || '（空）');
+    restoreBtn.disabled = isEmptySong(song);
+  };
+  pick.onchange = showSong;
   const show = async (item, btn) => {
     selected = null;
     restoreBtn.disabled = true;
+    pick.innerHTML = '';
+    pick.disabled = true;
     for (const b of list.children) b.setAttribute('aria-selected', String(b === btn));
     $('hsLeft').textContent = '読み込んでいます…';
     $('hsRight').textContent = '';
     try {
       const data = await load(item.version);
       if (!btn.matches('[aria-selected="true"]')) return;   // 読み込み中に別の版を選んだ
-      const s = data.state || {};
-      $('hsLeft').textContent = (Array.isArray(s.left) ? s.left : []).join('\n') || '（空）';
-      $('hsRight').textContent = (typeof s.title === 'string' && s.title.trim() ? `曲名: ${s.title.trim()}\n\n` : '') +
-        ((typeof s.right === 'string' ? s.right : '') || '（空）');
-      selected = { item, data };
-      restoreBtn.disabled = historySummary(data).empty;
+      const vs = songsFromData(data);
+      selected = { item, songs: vs };
+      for (const song of vs) pick.add(new Option(songLabel(song).text));
+      pick.disabled = vs.length < 2;
+      // 今の曲と同じ曲があれば、それを選んでおく
+      const i = vs.findIndex((x) => x.id === cur.id);
+      pick.selectedIndex = Math.max(0, i);
+      if (vs.length === 0) {
+        $('hsLeft').textContent = '（空）';
+        $('hsRight').textContent = '（空）';
+      }
+      showSong();
     } catch (e) {
       $('hsLeft').textContent = `読み込めませんでした。\n${e.message}`;
     }
@@ -1344,11 +1605,15 @@ async function openHistoryDialog() {
   dlg.addEventListener('close', () => {
     open = false;
     if (dlg.returnValue !== 'restore' || !selected) return;
-    const { item, data } = selected;
-    if (!confirm(`${formatWhen(item.at)} の内容（${historySummary(data).text}）に戻します。\n` +
-        'この端末の左右のノートは置き換わり、他の端末にも同期します。よろしいですか？')) return;
-    applyRemote({ state: data.state, device: data.device });
-    showMsg(`${formatWhen(item.at)} の同期内容に戻しました`);
+    const song = selected.songs[pick.selectedIndex];
+    if (!song) return;
+    const label = songLabel(song).text;
+    const exists = songs.some((x) => x.id === song.id);
+    if (!confirm(`${formatWhen(selected.item.at)} の曲「${label}」に戻します。\n` +
+        (exists ? 'この端末のその曲の曲名と左右のノートは置き換わり' : 'この曲はこの端末に無いので一覧に足し') +
+        '、他の端末にも同期します（ほかの曲はそのままです）。よろしいですか？')) return;
+    restoreSongFrom(song);
+    showMsg(`${formatWhen(selected.item.at)} の曲「${label}」に戻しました`);
     cloud.schedule();
   }, { once: true });
 
@@ -1388,9 +1653,21 @@ async function openHistoryDialog() {
   await Promise.all([worker(), worker(), worker(), worker()]);
 }
 
+/** 同期する内容。songs は全曲、state と stateSong は以前の版の Lyricker 向けに今の曲 */
+function syncSnapshot() {
+  syncCurrent();
+  const c = cleanSong(cur);
+  return {
+    songs: songs.map(cleanSong),
+    state: { title: c.title, left: c.left, right: c.right, marks: c.marks, lineColors: c.lineColors, seeded: c.seeded },
+    stateSong: c.id,
+    prompts,
+  };
+}
+
 function initCloud() {
   cloud = new GistSync({
-    snapshot: () => ({ state: currentState(), prompts }),
+    snapshot: syncSnapshot,
     apply: applyRemote,
     getSecrets,
     applySecrets,
@@ -1470,7 +1747,7 @@ function bind() {
 
   $('btnPaste').addEventListener('click', pasteFromClipboard);
   $('btnPasteLeft').addEventListener('click', pasteLeftOnly);
-  $('btnClear').addEventListener('click', clearNotes);
+  $('btnClear').addEventListener('click', deleteSong);
   $('btnLineToRight').addEventListener('click', copyLeftLineToRight);
   $('btnRevertLines').addEventListener('click', revertLines);
   $('btnRevertAll').addEventListener('click', revertAll);
@@ -1524,6 +1801,18 @@ function bind() {
   });
   $('btnApply').addEventListener('click', applyAIResult);
 
+  // 曲の切り替え
+  $('songTabs').addEventListener('click', (e) => {
+    const chip = e.target.closest('.song-chip');
+    if (chip) switchSong(chip.dataset.id);
+  });
+  $('btnSongList').addEventListener('click', openSongList);
+  $('btnSongAdd').addEventListener('click', addSong);
+  $('dlgSongsAdd').addEventListener('click', () => {
+    $('dlgSongs').close();
+    addSong();
+  });
+
   // 曲名。入力するたびに保存（同期していれば他の端末へも）し、Enter で確定してノートへ戻る
   songTitle.addEventListener('input', () => {
     showSongTitle();
@@ -1541,6 +1830,10 @@ function bind() {
     if (AI_ENABLED && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       runAI();
+    } else if (e.ctrlKey && e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      // 前後の曲へ
+      e.preventDefault();
+      stepSong(e.key === 'ArrowLeft' ? -1 : 1);
     } else if (e.key === 'F3') {
       e.preventDefault();
       gotoDiff(e.shiftKey);
@@ -1576,8 +1869,10 @@ function start() {
   selectPrompt();
   setAIBusy(false);
   update();
+  restoreScroll(cur);
+  renderSongBar();
   initCloud();
-  player = initPlayer({ showMsg });
+  player = initPlayer({ showMsg, songId: cur.id });
   // 左右のノートの行頭に出す音の数（拍）。辞書が大きいので、画面を出してから読み込み始める
   setTimeout(() => {
     if (moraState() === 'idle') showMsg('読みの辞書を読み込んでいます…');

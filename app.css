@@ -89,7 +89,7 @@ select, input:not([type]), input[type=password] {
 .tabs { display: none; gap: 2px; }
 .tools { display: flex; gap: 4px; margin-left: auto; }
 
-/* 曲名の帯 ---------------------------------------------------------------- */
+/* 曲の帯（作業中の曲の切り替えと曲名） --------------------------------------- */
 
 .songbar {
   display: flex;
@@ -102,7 +102,66 @@ select, input:not([type]), input[type=password] {
   border-bottom: 1px solid var(--line);
 }
 .songbar label { flex: none; font-size: 12px; color: var(--muted); }
-#inpSongTitle { flex: 1; min-width: 0; max-width: 40em; padding: 2px 6px; }
+#inpSongTitle { flex: 0 1 20em; min-width: 6em; padding: 2px 6px; }
+.songbar button { padding: 2px 8px; font-size: 12px; }
+/* 広い画面: 曲を横に並べる（入りきらなければ横に送る）。狭い画面では ▾ の一覧を使う */
+.song-list-btn { display: none; flex: none; }
+.song-tabs {
+  display: flex;
+  gap: 4px;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.song-chip {
+  position: relative;
+  flex: none;
+  max-width: 12em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-radius: 12px;
+  background: #fff;
+}
+.song-chip.untitled { color: var(--muted); font-style: italic; }
+.song-chip[aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: #fff; font-style: normal; }
+/* 仕上がり具合（右のノートで緑にした行の割合）を下の細い線で示す */
+.song-chip::after, .song-list button::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: var(--p, 0%);
+  height: 3px;
+  background: #2ea043;
+}
+.song-add { flex: none; }
+.songbar .song-add + label { margin-left: 8px; }
+
+/* 曲の一覧（狭い画面の ▾） */
+.song-list {
+  max-height: min(60vh, 26em);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.song-list button {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: #fff;
+  text-align: left;
+  white-space: normal;
+}
+.song-list button .name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.song-list button.untitled .name { color: var(--muted); font-style: italic; }
+.song-list button .sub { display: block; font-size: 12px; color: var(--muted); }
+.song-list button[aria-selected="true"] { background: #e8f0fa; font-weight: bold; }
+.history-view select { margin-bottom: 6px; }
 
 /* 曲の再生の帯 ------------------------------------------------------------ */
 
@@ -477,6 +536,10 @@ dialog input { width: 100%; font-size: 16px; padding: 6px; }
   .tools button { padding: 4px 8px; }
   /* 狭い画面では同期の状態は雲の印だけ（色で状態を示す）。曲を開くボタンも ♪ だけ */
   #syncText, #btnSong .btn-text { display: none; }
+  /* 曲の帯は「▾ 曲の一覧」「曲名」「＋」の 1 行にする */
+  .song-tabs, .songbar label { display: none; }
+  .song-list-btn { display: inline-block; }
+  #inpSongTitle { flex: 1 1 auto; }
   /* 曲の再生の帯は 1 行に収める（曲名は省いて、ボタンと位置だけ） */
   .player { gap: 4px; padding-top: 3px; padding-bottom: 3px; }
   .player button { padding: 3px 6px; font-size: 13px; }

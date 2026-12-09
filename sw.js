@@ -7,7 +7,7 @@
 //
 // 公開し直すときは CACHE の番号と、js/app.js の APP_VERSION を同じ番号に上げる。
 
-const CACHE = 'lyricker-v35';
+const CACHE = 'lyricker-v36';
 // 読みの辞書（vendor/ の下、十数 MB）は版を上げても取り直さないよう、別の入れ物に置いて保存したものを先に使う。
 // vendor/ の中身を差し替えたときは、この番号を上げる
 const VENDOR_CACHE = 'lyricker-vendor-1';
@@ -24,6 +24,7 @@ const ASSETS = [
   'js/cloud.js',
   'js/secrets.js',
   'js/player.js',
+  'js/songs.js',
   'js/mora.js',
   'js/mora-worker.js',
   'manifest.webmanifest',

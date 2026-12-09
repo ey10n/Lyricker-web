@@ -38,10 +38,14 @@
   </div>
 </header>
 
-<!-- 曲名（入力は任意）。歌詞と一緒に保存・同期する。iPhone の自動入力を出さないよう name は付けない -->
+<!-- 作業中の曲の切り替えと曲名（入力は任意）。広い画面は曲を横に並べ、狭い画面は ▾ で一覧を開く。
+     曲名の欄は iPhone の自動入力を出さないよう name は付けない -->
 <div class="songbar">
+  <button type="button" id="btnSongList" class="song-list-btn" aria-label="曲の一覧">▾ <span id="songCount"></span></button>
+  <div class="song-tabs" id="songTabs" role="tablist" aria-label="作業中の曲（Ctrl+Alt+← / → で前後の曲へ）"></div>
+  <button type="button" id="btnSongAdd" class="song-add" title="新しい曲を足す" aria-label="新しい曲を足す">＋</button>
   <label for="inpSongTitle">曲名</label>
-  <input id="inpSongTitle" type="text" maxlength="200" placeholder="（任意）" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" data-form-type="other">
+  <input id="inpSongTitle" type="text" maxlength="200" placeholder="曲名（任意）" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" data-form-type="other">
 </div>
 
 <!-- 曲の再生。曲を開いたときだけ出す（js/player.js） -->
@@ -65,7 +69,7 @@
       <button type="button" id="btnLineToRight" title="左のカーソル行（クリックした行）を、右のノートの対応する行にコピーする">行を右へ</button>
       <button type="button" id="btnPaste" title="クリップボードの内容を左右のノートに読み込む">貼り付け</button>
       <button type="button" id="btnPasteLeft" title="クリップボードの内容で左のノートだけを置き換える（右のノートはそのまま）">左にのみ貼付</button>
-      <button type="button" id="btnClear" title="左右のノートを両方クリアする">クリア</button>
+      <button type="button" id="btnClear" title="今の曲を一覧から削除する（曲名・左右のノート・曲のファイル）">曲を削除</button>
     </div>
     <div class="note" id="leftScroll">
       <div class="sheet"><div class="rows" id="leftRows"></div></div>
@@ -194,10 +198,12 @@
   <form method="dialog" autocomplete="off">
     <h2>以前の同期内容から戻す</h2>
     <p class="help">同期のたびに残っている以前の内容です（新しい順）。選ぶと中身を確かめられます。
-      「この内容に戻す」を押すと、この端末の歌詞を選んだ内容で置き換え、他の端末にも同期します。</p>
+      曲がいくつかあるときは、右上で戻す曲を選んでください。「この内容に戻す」を押すと、
+      その曲だけを選んだ内容で置き換え、他の端末にも同期します。</p>
     <div class="history">
       <div class="history-list" id="hsList" role="listbox" aria-label="以前の同期内容"></div>
       <div class="history-view">
+        <select id="hsSong" aria-label="戻す曲"></select>
         <b>元の歌詞</b><pre id="hsLeft"></pre>
         <b>編集する歌詞</b><pre id="hsRight"></pre>
       </div>
@@ -211,10 +217,24 @@
   </form>
 </dialog>
 
+<!-- 曲の一覧（狭い画面の ▾） -->
+<dialog id="dlgSongs">
+  <form method="dialog" autocomplete="off">
+    <h2>作業中の曲</h2>
+    <div class="song-list" id="songList" role="listbox" aria-label="作業中の曲"></div>
+    <div class="dlg-buttons">
+      <button type="button" id="dlgSongsAdd">＋ 新しい曲</button>
+      <span class="spacer"></span>
+      <button value="cancel" formnovalidate>閉じる</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="dlgConflict">
   <form method="dialog" autocomplete="off">
     <h2>他の端末でも編集されています</h2>
-    <p class="help">この端末と他の端末の両方で、前回の同期のあとに編集されました。どちらの内容を残しますか？</p>
+    <p class="help"><b id="cfSong"></b>を、この端末と他の端末の両方で、前回の同期のあとに編集しました。
+      この曲はどちらの内容を残しますか？（ほかの曲はそれぞれ新しい方に合わせます）</p>
     <div class="conflict">
       <div><b>他の端末</b> <span id="cfRemoteInfo"></span><pre id="cfRemote"></pre></div>
       <div><b>この端末</b><pre id="cfLocal"></pre></div>

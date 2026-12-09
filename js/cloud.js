@@ -1,18 +1,21 @@
 // GitHub の Gist（非公開）を使って、作業中の内容を端末どうしで同期する。
 //
 // 各端末で、Gist の権限だけを持つ GitHub のアクセストークンを登録してもらう。
-// Gist の中の lyricker-sync.json に { rev, updatedAt, device, state, prompts } を置き、
+// Gist の中の lyricker-sync.json に { rev, updatedAt, device, songs, state, stateSong, prompts } を置き、
 // rev（書き込むたびに 1 増える番号）で、他の端末が先に書き換えたかを見分ける。
+// songs は作業中の全曲（形は songs.js）。state と stateSong は以前の版（1 曲だけの版）の Lyricker 向け。
 //
 //   - この端末だけが変わった … 書き込む
 //   - 他の端末だけが変わった … 読み込む
-//   - 両方が変わった（競合） … どちらを残すか利用者に選んでもらう
+//   - 両方が変わった … 曲ごとに、前回同期したときの内容と比べて合わせる（songs.js の mergeSongs）。
+//     同じ曲を両方で違うように変えていたときだけ、その曲をどちらにするか利用者に選んでもらう
 //
 // APIキーの一覧は、トークンから作った鍵で暗号化して同じファイルの secrets に置く（secrets.js）。
 // 歌詞と違って丸ごと置き換えず、キーの名前ごとに新しい方を残して合わせる。
 
 import * as store from './store.js';
 import { canonical, decryptSecrets, encryptSecrets, mergeSecrets } from './secrets.js';
+import { isEmptySong, mergeSongs, songsFromData, sortSongs } from './songs.js';
 
 const API = 'https://api.github.com';
 const FILE = 'lyricker-sync.json';
@@ -92,12 +95,14 @@ function fileContent(data) {
 
 /**
  * 同期の係。hooks で画面とつなぐ。
- *   snapshot()              … 同期する内容 { state, prompts }
- *   apply(data)             … 他の端末の内容を画面に入れる
+ *   snapshot()              … 同期する内容 { songs, state, stateSong, prompts }
+ *   apply(data, start)      … 合わせた内容 { songs, prompts, device } をこの端末に入れる。
+ *                             start は合わせ始めたときのこの端末の曲（その後に編集した曲はそのまま残すため）
  *   getSecrets()            … この端末の APIキーの一覧（secrets.js の形）
  *   applySecrets(secrets)   … 合わせた APIキーの一覧をこの端末に入れる
  *   status(kind, text)      … 状態の表示（kind: off / busy / ok / error / conflict）
- *   resolve(remote, local)  … 競合したとき 'remote' / 'local' / null（あとで）を返す
+ *   resolve(c, remote)      … 同じ曲を両方で変えていたとき（c は { id, local, remote }。remote は Gist の中身）
+ *                             'remote' / 'local' / null（あとで）を返す
  */
 export class GistSync {
   constructor(hooks) {
@@ -207,39 +212,54 @@ export class GistSync {
       if (canonical(merged) !== canonical(localSecrets)) this.hooks.applySecrets(merged);
       const secretsChanged = unreadable || canonical(merged) !== canonical(remoteSecrets);
 
-      // 歌詞と指示の一覧
-      const local = JSON.stringify(this.hooks.snapshot());
+      // 歌詞（全曲）と指示の一覧
+      const localData = this.hooks.snapshot();
+      const local = JSON.stringify(localData);
       const dirty = local !== this.meta.synced;
-      const remoteSnap = JSON.stringify({ state: remote.state, prompts: remote.prompts });
       let wrote = false;
 
-      if (remote.rev > this.meta.base && remoteSnap !== local) {
-        // 他の端末が書き換えている
-        let choice = 'remote';
-        if (dirty && !this.isEmpty()) choice = await this.hooks.resolve(remote, JSON.parse(local));
-        if (choice === 'remote') {
-          this.hooks.apply(remote);
-          this.meta.base = remote.rev;
-          this.meta.synced = JSON.stringify(this.hooks.snapshot());
-        } else if (choice === 'local') {
-          await this.write(remote.rev + 1, local, salt);
+      if (remote.rev > this.meta.base) {
+        // 他の端末が書き換えている。前回同期したときの内容と比べて、曲ごとに合わせる
+        const base = this.baseData();
+        const baseSongs = songsFromData(base);
+        const remoteSongs = songsFromData(remote, baseSongs, base?.stateSong || '');
+        let songs = remoteSongs;
+        let prompts = remote.prompts;
+        if (dirty && !this.isEmpty()) {
+          const m = mergeSongs(baseSongs, localData.songs, remoteSongs);
+          songs = m.songs;
+          for (const c of m.conflicts) {
+            const choice = await this.hooks.resolve(c, remote);
+            if (choice !== 'remote' && choice !== 'local') {
+              this.saveMeta();
+              this.hooks.status('conflict', '同期: 未解決の競合');
+              return;
+            }
+            songs.push(choice === 'local' ? c.local : c.remote);
+          }
+          sortSongs(songs);
+          // 指示の一覧は、この端末で変えていればこの端末の方
+          if (JSON.stringify(localData.prompts) !== JSON.stringify(base?.prompts)) prompts = localData.prompts;
+        }
+        this.hooks.apply({ songs, prompts, device: remote.device }, localData.songs);
+        const after = this.hooks.snapshot();
+        // 合わせた結果が Gist の内容と違えば（この端末の変更が残っていれば）書き込む
+        if (JSON.stringify(after.songs) !== JSON.stringify(remoteSongs) ||
+            JSON.stringify(after.prompts) !== JSON.stringify(remote.prompts ?? null) ||
+            !Array.isArray(remote.songs)) {
+          await this.write(remote.rev + 1, salt);
           wrote = true;
         } else {
-          this.saveMeta();
-          this.hooks.status('conflict', '同期: 未解決の競合');
-          return;
+          this.meta.base = remote.rev;
+          this.meta.synced = JSON.stringify(after);
         }
-      } else if (remote.rev > this.meta.base) {
-        // 内容は同じ（同じ編集が両方にある）
-        this.meta.base = remote.rev;
-        this.meta.synced = local;
       } else if (dirty) {
-        await this.write(Math.max(remote.rev, this.meta.base) + 1, local, salt);
+        await this.write(Math.max(remote.rev, this.meta.base) + 1, salt);
         wrote = true;
       }
       // 歌詞は変わっていなくても、APIキーの一覧が違えば書き込む
       if (!wrote && secretsChanged) {
-        await this.write(Math.max(remote.rev, this.meta.base) + 1, JSON.stringify(this.hooks.snapshot()), salt);
+        await this.write(Math.max(remote.rev, this.meta.base) + 1, salt);
       }
       this.saveMeta();
       const t = new Date();
@@ -256,14 +276,24 @@ export class GistSync {
     }
   }
 
-  async write(rev, localSnap, salt) {
+  async write(rev, salt) {
     const data = await this.payload(rev, this.meta.token, salt);
+    const { songs, state, stateSong, prompts } = data;
     await github(this.meta.token, `/gists/${this.meta.gistId}`, {
       method: 'PATCH',
       body: JSON.stringify(fileContent(data)),
     });
     this.meta.base = rev;
-    this.meta.synced = localSnap;
+    this.meta.synced = JSON.stringify({ songs, state, stateSong, prompts });
+  }
+
+  /** 前回同期したときの内容（無ければ null） */
+  baseData() {
+    try {
+      return this.meta.synced ? JSON.parse(this.meta.synced) : null;
+    } catch {
+      return null;
+    }
   }
 
   /** Gist の過去の版の一覧（新しい順）。{ version, at } の配列 */
@@ -285,7 +315,6 @@ export class GistSync {
 
   /** この端末に、まだ何も書いていないか（新しい端末なら他の端末の内容をそのまま読み込む） */
   isEmpty() {
-    const s = this.hooks.snapshot().state;
-    return (!s.left || s.left.length === 0) && !s.right;
+    return this.hooks.snapshot().songs.every(isEmptySong);
   }
 }
