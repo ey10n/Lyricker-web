@@ -38,6 +38,12 @@
   </div>
 </header>
 
+<!-- ブラウザへの保存に失敗している間だけ出す警告（容量不足など） -->
+<div id="saveWarn" class="save-warn" role="alert" hidden>
+  <span id="saveWarnText"></span>
+  <button type="button" id="btnSaveWarnClose" aria-label="閉じる">×</button>
+</div>
+
 <!-- 作業中の曲の切り替えと曲名（入力は任意）。広い画面は曲を横に並べ、狭い画面は ▾ で一覧を開く。
      曲名の欄は iPhone の自動入力を出さないよう name は付けない -->
 <div class="songbar">

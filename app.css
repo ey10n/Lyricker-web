@@ -85,6 +85,23 @@ select, input:not([type]), input[type=password] {
   border-bottom: 1px solid var(--line);
 }
 .topbar h1 { margin: 0; font-size: 16px; color: var(--accent); white-space: nowrap; }
+
+/* ブラウザへの保存に失敗している間の警告 */
+.save-warn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  padding-left: max(10px, env(safe-area-inset-left));
+  padding-right: max(10px, env(safe-area-inset-right));
+  background: #c0392b;
+  color: #fff;
+  font-weight: bold;
+}
+.save-warn[hidden] { display: none; }
+.save-warn span { flex: 1; }
+.save-warn button { border-color: #fff; background: transparent; color: #fff; }
+.save-warn button:hover:not(:disabled) { background: rgba(255, 255, 255, .2); }
 .version { font-size: 10px; font-weight: normal; color: var(--muted); }
 .tabs { display: none; gap: 2px; }
 .tools { display: flex; gap: 4px; margin-left: auto; }

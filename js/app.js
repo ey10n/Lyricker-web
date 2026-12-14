@@ -24,7 +24,7 @@ import {
 const $ = (id) => document.getElementById(id);
 
 /** 画面に出す版の番号。公開し直すときは sw.js の CACHE と同じ番号に上げる */
-const APP_VERSION = 'v36';
+const APP_VERSION = 'v37';
 /** AI を使うか。無償で使える AI（Gemini の無償枠）は遅すぎて実用にならないため、現在は使用を止めている。
  *  AI 関連の画面は index.html の #aiPanel にまとめてあり、true にすれば元どおり表示される */
 const AI_ENABLED = false;
@@ -98,6 +98,22 @@ function showMsg(text) {
   clearTimeout(msgTimer);
   msgTimer = setTimeout(() => { statusMsg.textContent = ''; }, 4000);
 }
+
+// ブラウザへの保存（localStorage）に失敗している間は、上に赤い帯で知らせる。
+// 容量（約 5MB）を超えると保存できず、次に開いたときに直近の変更が消えてしまうため。
+// × で閉じても、いったん保存できるようになってから再び失敗したときはまた出す。
+let saveWarnClosed = false;
+store.onSaveStatus((names) => {
+  if (names.length === 0) saveWarnClosed = false;
+  $('saveWarnText').textContent = names.includes('songs')
+    ? '曲の内容をこの端末に保存できていません（容量不足の可能性）。このまま閉じると直近の変更が消えます。不要な曲を削除してください。'
+    : '設定などをこの端末に保存できていません（容量不足の可能性）。不要な曲を削除してください。';
+  $('saveWarn').hidden = names.length === 0 || saveWarnClosed;
+});
+$('btnSaveWarnClose').addEventListener('click', () => {
+  saveWarnClosed = true;
+  $('saveWarn').hidden = true;
+});
 
 function isNarrow() {
   return narrowMedia.matches;
