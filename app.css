@@ -153,6 +153,19 @@ select, input:not([type]), input[type=password] {
   background: #2ea043;
 }
 .song-add { flex: none; }
+.suno-link {
+  flex: none;
+  padding: 2px 8px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  color: var(--accent);
+  font-size: 12px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.suno-link[hidden] { display: none; }
+.suno-link:hover { background: #e8f0fa; }
+.songbar .suno-edit { flex: none; white-space: nowrap; }
 .songbar .song-add + label { margin-left: 8px; }
 
 /* 曲の一覧（狭い画面の ▾） */

@@ -24,7 +24,7 @@ import {
 const $ = (id) => document.getElementById(id);
 
 /** 画面に出す版の番号。公開し直すときは sw.js の CACHE と同じ番号に上げる */
-const APP_VERSION = 'v38';
+const APP_VERSION = 'v39';
 /** AI を使うか。無償で使える AI（Gemini の無償枠）は遅すぎて実用にならないため、現在は使用を止めている。
  *  AI 関連の画面は index.html の #aiPanel にまとめてあり、true にすれば元どおり表示される */
 const AI_ENABLED = false;
@@ -557,6 +557,89 @@ function removeSong(song) {
   if (isNarrow()) setTab(mainTab());
 }
 
+// 曲ごとの Suno のリンク -------------------------------------------------------
+
+/** 貼り付けた文字から URL を取り出す（Suno の共有の文のように前後に文が付いていてもよい）。無ければ '' */
+function urlFromText(text) {
+  const m = String(text || '').match(/https?:\/\/[^\s<>"']+/);
+  if (!m) return '';
+  try {
+    return new URL(m[0]).href;
+  } catch {
+    return '';
+  }
+}
+
+function isSunoUrl(url) {
+  try {
+    const host = new URL(url).hostname;
+    return /(^|\.)suno\.(com|ai)$/.test(host);
+  } catch {
+    return false;
+  }
+}
+
+/** 曲名の横の「Suno ↗」（リンクがあるとき）と、登録・変更のボタン */
+function renderSuno() {
+  const url = cur?.suno || '';
+  const link = $('lnkSuno');
+  const btn = $('btnSuno');
+  link.hidden = !url;
+  if (url) {
+    link.href = url;
+    link.title = `この曲を Suno で開く\n${url}`;
+  } else {
+    link.removeAttribute('href');
+  }
+  btn.textContent = url ? '✎' : '＋ Suno';
+  btn.title = url ? 'Suno のリンクを変更する' : 'この曲の Suno のリンクを登録する';
+  btn.setAttribute('aria-label', btn.title);
+}
+
+function openSunoDialog() {
+  const dlg = $('dlgSuno');
+  const input = $('dlgSunoUrl');
+  const song = cur;
+  input.value = song.suno;
+  $('dlgSunoRemove').hidden = !song.suno;
+  dlg.addEventListener('close', () => {
+    if (song !== cur) return;   // 開いている間に他の端末の内容で曲が変わった
+    let url = song.suno;
+    if (dlg.returnValue === 'remove') {
+      url = '';
+    } else if (dlg.returnValue === 'ok') {
+      const text = input.value.trim();
+      url = text === '' ? '' : urlFromText(text);
+      if (text !== '' && !url) {
+        alert('リンクを読み取れませんでした。「https://」で始まるリンクを貼り付けてください。');
+        return;
+      }
+      if (url && !isSunoUrl(url) && !confirm(`Suno のリンクではないようです。このまま登録しますか？\n${url}`)) return;
+    } else {
+      return;
+    }
+    if (url === song.suno) return;
+    song.suno = url;
+    song.updatedAt = Date.now();
+    persist();
+    showMsg(url ? 'Suno のリンクを登録しました' : 'Suno のリンクを外しました');
+  }, { once: true });
+  dlg.returnValue = '';
+  dlg.showModal();
+  if (!song.suno) input.focus();
+}
+
+async function pasteSunoUrl() {
+  const input = $('dlgSunoUrl');
+  try {
+    const text = await navigator.clipboard.readText();
+    input.value = urlFromText(text) || text.trim();
+  } catch {
+    alert('このブラウザではボタンからの貼り付けが許可されていません。欄を長押し（右クリック）して貼り付けてください。');
+    input.focus();
+  }
+}
+
 /** 曲名（入力は任意）を入れ、タブの題名にも出す */
 function setSongTitle(title) {
   songTitle.value = typeof title === 'string' ? title : '';
@@ -599,6 +682,7 @@ function renderSongBar() {
   const i = songs.indexOf(cur);
   $('songCount').textContent = `${i + 1}/${songs.length}`;
   $('btnSongList').title = `曲の一覧（${songs.length} 曲）`;
+  renderSuno();
 }
 
 /** 曲の一覧（狭い画面の ▾）。押した曲に切り替える */
@@ -1442,7 +1526,8 @@ function setSyncStatus(kind, text, detail = '') {
 
 function preview(song) {
   const title = song.title.trim() ? `曲名: ${song.title.trim()}\n` : '';
-  return title + (song.right === '' ? '（空）' : song.right);
+  const suno = song.suno ? `Suno: ${song.suno}\n` : '';
+  return title + suno + (song.right === '' ? '（空）' : song.right);
 }
 
 /** 同じ曲を両方の端末で違うように変えていたとき、その曲をどちらにするか選んでもらう */
@@ -1694,7 +1779,7 @@ function restoreSongFrom(song) {
     sortSongs(songs);
   } else {
     Object.assign(target, {
-      title: song.title, left: song.left.slice(), right: song.right,
+      title: song.title, suno: song.suno, left: song.left.slice(), right: song.right,
       marks: song.marks.map((m) => ({ ...m })), lineColors: song.lineColors.map((m) => ({ ...m })),
       seeded: song.seeded, caret: 0, scroll: 0,
     });
@@ -1986,6 +2071,16 @@ function bind() {
   $('dlgSongsAdd').addEventListener('click', () => {
     $('dlgSongs').close();
     addSong();
+  });
+
+  // 曲ごとの Suno のリンク
+  $('btnSuno').addEventListener('click', openSunoDialog);
+  $('dlgSunoPaste').addEventListener('click', pasteSunoUrl);
+  $('dlgSunoUrl').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault();
+      $('dlgSuno').close('ok');
+    }
   });
 
   // 曲名。入力するたびに保存（同期していれば他の端末へも）し、Enter で確定してノートへ戻る

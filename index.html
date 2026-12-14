@@ -52,6 +52,8 @@
   <button type="button" id="btnSongAdd" class="song-add" title="新しい曲を足す" aria-label="新しい曲を足す">＋</button>
   <label for="inpSongTitle">曲名</label>
   <input id="inpSongTitle" type="text" maxlength="200" placeholder="曲名（任意）" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" data-form-type="other">
+  <a id="lnkSuno" class="suno-link" target="_blank" rel="noopener" hidden>Suno ↗</a>
+  <button type="button" id="btnSuno" class="suno-edit"></button>
 </div>
 
 <!-- 曲の再生。曲を開いたときだけ出す（js/player.js） -->
@@ -258,6 +260,25 @@
 </dialog>
 
 <!-- 曲の一覧（狭い画面の ▾） -->
+<!-- 曲ごとの Suno のリンク -->
+<dialog id="dlgSuno">
+  <form method="dialog" autocomplete="off">
+    <h2>Suno のリンク</h2>
+    <p class="help">この曲の Suno のページのリンクを覚えておきます。曲名の横の「Suno ↗」で開けます（同期していれば他の端末でも）。</p>
+    <p class="help">Suno で曲の「…」→「Share」→「Copy Link」でコピーして、下に貼り付けてください。</p>
+    <label>リンク
+      <input id="dlgSunoUrl" type="url" inputmode="url" placeholder="https://suno.com/s/..." spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off">
+    </label>
+    <div class="dlg-buttons">
+      <button value="remove" id="dlgSunoRemove" formnovalidate>リンクを外す</button>
+      <button type="button" id="dlgSunoPaste">貼り付け</button>
+      <span class="spacer"></span>
+      <button value="cancel" formnovalidate>キャンセル</button>
+      <button value="ok" class="primary" formnovalidate>OK</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="dlgSongs">
   <form method="dialog" autocomplete="off">
     <h2>作業中の曲</h2>

@@ -3,6 +3,7 @@
 // 1 曲の形（同期する項目）
 //   id         曲を見分ける文字列（端末をまたいで同じ曲は同じ id）
 //   title      曲名（空でもよい）
+//   suno       Suno のリンク（空でもよい）
 //   left       元の歌詞の行の配列
 //   right      右のノートの全文（改行は LF）
 //   marks      反転表示した文字 { line, ch }
@@ -43,6 +44,7 @@ export function cleanSong(s) {
   return {
     id: s.id,
     title: typeof s.title === 'string' ? s.title : '',
+    suno: typeof s.suno === 'string' ? s.suno.trim() : '',
     left: Array.isArray(s.left) ? s.left.map(String) : [],
     right: typeof s.right === 'string' ? s.right : '',
     marks: parseMarks(s.marks),
@@ -60,7 +62,7 @@ export function emptySong(id = newSongId()) {
 
 /** 曲の中身（時刻を除く）。同じ内容かを比べるのに使う */
 export function songContent(s) {
-  return JSON.stringify([s.title, s.left, s.right, s.marks, s.lineColors, s.seeded]);
+  return JSON.stringify([s.title, s.suno, s.left, s.right, s.marks, s.lineColors, s.seeded]);
 }
 
 export function sameContent(a, b) {
@@ -69,7 +71,7 @@ export function sameContent(a, b) {
 
 /** 中身が何も無い曲 */
 export function isEmptySong(s) {
-  return s.left.length === 0 && s.right === '' && s.title.trim() === '';
+  return s.left.length === 0 && s.right === '' && s.title.trim() === '' && s.suno === '';
 }
 
 /** 作った順（同じなら id の順）に並べる。どの端末でも同じ順になる */
@@ -99,7 +101,9 @@ export function songsFromData(data, baseSongs = [], baseStateSong = '') {
   const old = baseSongs.find((s) => s.id === id);
   // 以前の版の Windows 版は曲名を知らないので、曲名が無ければ前の曲名のままにする
   const title = typeof data.state.title === 'string' ? data.state.title : (old?.title ?? '');
-  const song = cleanSong({ ...data.state, id, title, created: old ? old.created : 0, updatedAt: data.updatedAt || 0 });
+  // Suno のリンクも以前の版は知らないので、前のままにする
+  const suno = typeof data.state.suno === 'string' ? data.state.suno : (old?.suno ?? '');
+  const song = cleanSong({ ...data.state, id, title, suno, created: old ? old.created : 0, updatedAt: data.updatedAt || 0 });
   if (old && sameContent(old, song)) return baseSongs.slice();
   return sortSongs([...baseSongs.filter((s) => s.id !== id), song]);
 }
